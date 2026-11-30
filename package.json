@@ -1,5 +1,5 @@
 {
-  "name": "react-example",
+  "name": "enako-cash",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -12,6 +12,7 @@
     "test:access": "node --test test-cash-auth.cjs scripts/test-access-proxy.mjs"
   },
   "dependencies": {
+    "@sentry/react": "^11.11.0",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
     "jspdf": "^4.2.1",
@@ -24,6 +25,7 @@
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
+    "@sentry/bundler-plugins": "^11.11.0",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
