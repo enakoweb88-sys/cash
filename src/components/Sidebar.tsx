@@ -10,10 +10,11 @@ import {
   CreditCard,
   ShieldCheck,
   History,
-  TrendingUp
+  TrendingUp,
+  ArrowLeftRight
 } from 'lucide-react';
 import { ViewType, CollectorUser } from '../types';
-import { hasOperationalAccess } from '../utils/permissions';
+import { canRegisterDailyTrade, hasDailyTradeAccess, hasOperationalAccess, isCooUser } from '../utils/permissions';
 
 interface SidebarProps {
   currentView: ViewType;
@@ -21,6 +22,7 @@ interface SidebarProps {
   user: CollectorUser;
   onOpenSupport: () => void;
   onLogout: () => void;
+  onRegisterTrade: (type: 'BUY' | 'SELL') => void;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
 }
@@ -31,6 +33,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   user,
   onOpenSupport,
   onLogout,
+  onRegisterTrade,
   mobileOpen = false,
   onCloseMobile,
 }) => {
@@ -80,9 +83,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   // Collectors see Dashboard, New Collection, and Collection History
-  const navItems = hasFullOperationalAccess
-    ? allNavItems 
-    : allNavItems.filter((item) => ['dashboard', 'new-collection', 'history'].includes(item.id));
+  const navItems = isCooUser(user)
+    ? [{ id: 'coo-dashboard' as ViewType, label: 'COO Dashboard', icon: LayoutDashboard }]
+    : hasFullOperationalAccess
+      ? allNavItems
+      : user.cashLevel === 'operator'
+        ? allNavItems.filter((item) => ['dashboard', 'new-collection', 'history'].includes(item.id))
+        : [];
+  if (hasDailyTradeAccess(user) && !isCooUser(user)) navItems.unshift({ id: 'daily-trades' as ViewType, label: 'Daily Trades', icon: ArrowLeftRight });
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-[#2f3131] text-[#ffffff] select-none border-r border-[#e5e5e5]/10">
@@ -92,7 +100,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <img src="/logo.svg" alt="Company Logo" className="w-10 h-10 object-contain bg-white/10 p-1 rounded-lg shrink-0 shadow-sm" />
           <div className="min-w-0">
             <h1 className="font-bold text-base tracking-tight text-white leading-tight truncate">
-              Collector Portal
+              {isCooUser(user) ? 'COO Portal' : 'Collector Portal'}
             </h1>
             <p className="text-[11px] font-bold tracking-wider text-[#c8c6c5] uppercase mt-0.5 truncate">
               Terminal ID: {user.terminalId}
@@ -134,6 +142,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
           );
         })}
       </ul>
+
+      {hasDailyTradeAccess(user) && canRegisterDailyTrade(user) && (
+        <div className="mx-3 mt-4 rounded-xl border border-white/10 bg-black/15 p-3">
+          <p className="mb-2 px-1 text-[10px] font-extrabold uppercase tracking-widest text-[#c8c6c5]">Register OTC trade</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button onClick={() => { onRegisterTrade('BUY'); if (onCloseMobile) onCloseMobile(); }} className="rounded-lg bg-emerald-600 px-2 py-2.5 text-[11px] font-extrabold uppercase tracking-wide text-white hover:bg-emerald-500">+ Buy trade</button>
+            <button onClick={() => { onRegisterTrade('SELL'); if (onCloseMobile) onCloseMobile(); }} className="rounded-lg bg-cyan-700 px-2 py-2.5 text-[11px] font-extrabold uppercase tracking-wide text-white hover:bg-cyan-600">+ Sell trade</button>
+          </div>
+        </div>
+      )}
 
       {/* Bottom Actions & Utilities */}
       <div className="px-4 mt-auto flex flex-col gap-4 pb-6 pt-4 border-t border-[#474746]/30">

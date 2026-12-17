@@ -355,7 +355,8 @@ export async function settleRemoteTransaction(id: string, charges?: number): Pro
   return true;
 }
 
-export interface CashProfile { id: string; name: string; email: string; terminalId: string; branch: string; cashLevel: 'operator' | 'administrator' }
+export type CashLevel = 'operator' | 'administrator' | 'ceo' | 'coo' | 'operations' | 'accountant';
+export interface CashProfile { id: string; name: string; email: string; terminalId: string; branch: string; cashLevel: CashLevel }
 const CASH_TOKEN = 'enako_cash_session_v1';
 export const hasCashSession = () => Boolean(sessionStorage.getItem(CASH_TOKEN));
 export const clearCashSession = () => { sessionStorage.removeItem(CASH_TOKEN); sessionStorage.removeItem('enako_cash_os_session_v1'); sessionStorage.removeItem('enako_cash_os_refresh_v1'); };
@@ -366,12 +367,62 @@ export async function authenticatePortalUser(identifier: string, password: strin
   clearCashSession();
   try {
     const res = await cashFetch(API_BASE_URL + '/cash-auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identifier, password }) });
-    if (!res.ok) return { success: false, error: 'Invalid cash credentials, account not provisioned, or too many attempts.' };
-    const data = await res.json();
-    if (!data.accessToken || !data.user || !['operator', 'administrator'].includes(data.user.cashLevel)) return { success: false, error: 'Invalid authentication response.' };
+    const contentType = res.headers.get('content-type') || '';
+    if (res.redirected || !contentType.toLowerCase().includes('json')) {
+      return { success: false, error: 'Cloudflare Access sign-in is required first. Open the site directly, complete Access sign-in, then reload and try Cash login again.' };
+    }
+    const data = await res.json().catch(() => null);
+    if (res.status === 401 && /secure sign-in required/i.test(data?.message || '')) {
+      return { success: false, error: 'Cloudflare Access sign-in is required first. Open the site directly, complete Access sign-in, then reload and try Cash login again.' };
+    }
+    if (res.status === 429) return { success: false, error: 'Too many sign-in attempts. Wait one minute before trying again.' };
+    if (res.status === 401) return { success: false, error: 'Cash login failed. Check the password and confirm this email has an active Cash account with a role grant.' };
+    if (res.status === 403) return { success: false, error: data?.message || 'Cloudflare Access identity does not match this Cash account.' };
+    if (!res.ok) return { success: false, error: data?.message || `Cash authentication failed (HTTP ${res.status}). Try again later.` };
+    if (!data?.accessToken || !data?.user || !['operator', 'administrator', 'ceo', 'coo', 'operations', 'accountant'].includes(data.user.cashLevel)) return { success: false, error: 'Invalid authentication response.' };
     sessionStorage.setItem(CASH_TOKEN, data.accessToken);
     return { success: true, user: data.user };
-  } catch { clearCashSession(); return { success: false, error: 'Unable to reach the authentication service.' }; }
+  } catch { clearCashSession(); return { success: false, error: 'Could not reach Cash authentication. Check your connection and Cloudflare Access sign-in, then reload the site.' }; }
+}
+export async function requestCashLoginCode(email: string): Promise<{ success: boolean; error?: string }> {
+  try {
+    const res = await cashFetch(API_BASE_URL + '/cash-auth/request-otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
+    if (res.redirected || !(res.headers.get('content-type') || '').toLowerCase().includes('json')) return { success: false, error: 'Complete Cloudflare Access sign-in, reload the Cash site, and try again.' };
+    if (res.status === 429) return { success: false, error: 'Too many code requests. Wait one minute and try again.' };
+    if (!res.ok) return { success: false, error: 'Could not request a sign-in code. Try again later.' };
+    return { success: true };
+  } catch { return { success: false, error: 'Could not reach Cash authentication. Check Cloudflare Access and your connection.' }; }
+}
+export async function requestCashPasswordResetCode(email: string): Promise<{ success: boolean; error?: string }> {
+  try {
+    const res = await cashFetch(API_BASE_URL + '/cash-auth/request-password-reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
+    if (res.redirected || !(res.headers.get('content-type') || '').toLowerCase().includes('json')) return { success: false, error: 'Complete Cloudflare Access sign-in, reload the Cash site, and try again.' };
+    if (res.status === 429) return { success: false, error: 'Too many requests. Wait one minute and try again.' };
+    if (!res.ok) return { success: false, error: 'Could not request a password reset code. Try again later.' };
+    return { success: true };
+  } catch { return { success: false, error: 'Could not reach Cash authentication. Check Cloudflare Access and your connection.' }; }
+}
+export async function resetCashPassword(email: string, code: string, newPassword: string): Promise<{ success: boolean; error?: string }> {
+  try {
+    const res = await cashFetch(API_BASE_URL + '/cash-auth/reset-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, code, newPassword }) });
+    if (res.redirected || !(res.headers.get('content-type') || '').toLowerCase().includes('json')) return { success: false, error: 'Complete Cloudflare Access sign-in, reload the Cash site, and try again.' };
+    if (res.status === 429) return { success: false, error: 'Too many attempts. Wait one minute and try again.' };
+    if (!res.ok) return { success: false, error: 'The reset code is invalid or expired. Request a new code and try again.' };
+    return { success: true };
+  } catch { return { success: false, error: 'Could not reach Cash authentication. Check Cloudflare Access and your connection.' }; }
+}
+export async function verifyCashLoginCode(email: string, code: string): Promise<{ success: boolean; user?: CashProfile; error?: string }> {
+  clearCashSession();
+  try {
+    const res = await cashFetch(API_BASE_URL + '/cash-auth/verify-otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, code }) });
+    if (res.redirected || !(res.headers.get('content-type') || '').toLowerCase().includes('json')) return { success: false, error: 'Complete Cloudflare Access sign-in, reload the Cash site, and try again.' };
+    const data = await res.json().catch(() => null);
+    if (res.status === 429) return { success: false, error: 'Too many verification attempts. Wait one minute and try again.' };
+    if (!res.ok) return { success: false, error: 'That sign-in code is invalid or expired. Request a new code and try again.' };
+    if (!data?.accessToken || !data?.user || !['operator', 'administrator', 'ceo', 'coo', 'operations', 'accountant'].includes(data.user.cashLevel)) return { success: false, error: 'Invalid authentication response.' };
+    sessionStorage.setItem(CASH_TOKEN, data.accessToken);
+    return { success: true, user: data.user };
+  } catch { clearCashSession(); return { success: false, error: 'Could not reach Cash authentication. Check Cloudflare Access and your connection.' }; }
 }
 export async function restoreCashSession(): Promise<CashProfile | null> {
   if (!hasCashSession()) return null;
@@ -393,7 +444,7 @@ const REAL_DATABASE_KYC_RECORDS: any[] = [];
 export async function fetchKycDocument(fileUrl: string, signal?: AbortSignal): Promise<Blob> {
   const url = new URL(fileUrl, new URL(API_BASE_URL).origin);
   if (url.origin !== new URL(API_BASE_URL).origin || url.username || url.password || url.search || url.hash ||
-      !/^\/api\/v1\/cash-collections\/documents\/[a-zA-Z0-9-]+$/.test(url.pathname)) {
+      !(/^\/api\/v1\/cash-collections\/documents\/[a-zA-Z0-9-]+$/.test(url.pathname) || /^\/api\/v1\/cash-kyc\/submissions\/os-submissions\/[a-zA-Z0-9-]+\/documents\/[a-zA-Z0-9-]+\/file$/.test(url.pathname))) {
     throw new Error('This legacy document requires the approved Cash document migration');
   }
   const response = await cashFetch(url.href, { headers: cashHeaders(), signal });
@@ -411,7 +462,7 @@ export async function fetchRemoteKycSubmissions(params?: {
   if (params?.search) q.append('search', params.search);
   if (params?.limit) q.append('limit', String(params.limit || 100));
 
-  const response = await cashFetch(API_BASE_URL + '/cash-kyc/submissions?' + q.toString(), { headers: getAuthHeaders() });
+  const response = await cashFetch(API_BASE_URL + '/cash-kyc/submissions/os-submissions?' + q.toString(), { headers: getAuthHeaders() });
   if (!response.ok) throw new Error('KYC records could not be loaded. Check management access.');
   const sourceList = await response.json();
   if (!Array.isArray(sourceList)) throw new Error('Invalid KYC response');
@@ -425,6 +476,7 @@ export async function fetchRemoteKycSubmissions(params?: {
 
     return {
       id: String(item.id || item._id || `KYC-${Math.floor(Math.random() * 10000)}`),
+      origin: item.origin === 'os' ? 'os' : 'cash',
       applicantName: item.applicantName || item.fullName || item.name || item.username || item.email || 'Registered User',
       applicantType: (item.applicantType || item.role || item.userType || 'INDIVIDUAL').toUpperCase(),
       email: item.email || item.personalEmail || '',
@@ -573,6 +625,64 @@ export async function cashDocumentUrl(url: string) {
   const response = await cashFetch(target.href, { headers: cashHeaders(), cache: 'no-store' });
   if (!response.ok) throw new Error('Receipt could not be retrieved'); return URL.createObjectURL(await response.blob());
 }
+
+export interface CashOtcPayment {
+  id: string; reference: string; direction: 'RECEIVED' | 'PAID'; amountXaf: number; method: string;
+  transactionReference?: string | null; paidAt: string; verificationStatus: string; receiptUrl?: string | null;
+  verifiedBy?: { id: string; name: string } | null; createdBy?: { id: string; name: string } | null;
+  voidedAt?: string | null; voidReason?: string | null;
+}
+export interface CashOtcTrade {
+  id: string; reference: string; tradeDate: string; tradeType: 'BUY' | 'SELL'; counterparty: string; asset: string;
+  volume: number; rateXaf: number; totalXaf: number; paidXaf: number; outstandingXaf: number;
+  settlementStatus: 'UNPAID' | 'PARTIALLY_PAID' | 'SETTLED'; verificationStatus: string; notes?: string | null;
+  createdBy?: { id: string; name: string } | null; verifiedBy?: { id: string; name: string } | null; payments: CashOtcPayment[];
+  voidedAt?: string | null; voidReason?: string | null;
+}
+export interface CashOtcDashboard {
+  businessDate: string; totalVolumeBought: number; totalVolumeSold: number; totalInflowXaf: number; totalOutflowXaf: number;
+  outstandingReceivableXaf: number; outstandingPayableXaf: number; unsettledTradeCount: number; unverifiedPaymentCount: number;
+  trades: CashOtcTrade[]; unsettledTrades: CashOtcTrade[]; lastUpdated: string;
+}
+
+async function cashOtcJson<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await cashFetch(`${API_BASE_URL}/cash-otc${path}`, { method, headers: cashHeaders(), ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.message || 'OTC operation could not be completed');
+  }
+  return response.json();
+}
+async function cashOtcMultipart<T>(path: string, form: FormData): Promise<T> {
+  const headers = new Headers(cashHeaders()); headers.delete('Content-Type');
+  const response = await cashFetch(`${API_BASE_URL}/cash-otc${path}`, { method: 'POST', headers, body: form });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.message || 'OTC record could not be saved');
+  }
+  return response.json();
+}
+export const fetchOtcDashboard = (date: string) => cashOtcJson<CashOtcDashboard>(`/dashboard?date=${encodeURIComponent(date)}`);
+export const fetchOtcTrend = (date: string) => cashOtcJson<Array<{ date: string; bought: number; sold: number }>>(`/trend?date=${encodeURIComponent(date)}`);
+export const fetchOtcTrades = (date: string) => cashOtcJson<{ items: CashOtcTrade[]; total: number }>(`/trades?date=${encodeURIComponent(date)}&limit=100`);
+export async function createOtcTrade(data: Record<string, string>, receipt?: File) {
+  const form = new FormData(); for (const [key, value] of Object.entries(data)) if (value !== '') form.append(key, value);
+  if (receipt) form.append('receipt', receipt);
+  return cashOtcMultipart<CashOtcTrade>('/trades', form);
+}
+export async function createOtcPayment(tradeId: string, data: Record<string, string>, receipt?: File) {
+  const form = new FormData(); for (const [key, value] of Object.entries(data)) if (value !== '') form.append(key, value);
+  if (receipt) form.append('receipt', receipt);
+  return cashOtcMultipart<CashOtcPayment>(`/trades/${encodeURIComponent(tradeId)}/payments`, form);
+}
+export const verifyOtcTrade = (id: string) => cashOtcJson(`/trades/${encodeURIComponent(id)}/verify`, 'POST', {});
+export const verifyOtcPayment = (id: string) => cashOtcJson(`/payments/${encodeURIComponent(id)}/verify`, 'POST', {});
+export const correctOtcTrade = (id: string, data: Record<string, unknown>) => cashOtcJson(`/trades/${encodeURIComponent(id)}`, 'PATCH', data);
+export const voidOtcTrade = (id: string, reason: string) => cashOtcJson(`/trades/${encodeURIComponent(id)}/void`, 'POST', { reason });
+export const voidOtcPayment = (id: string, reason: string) => cashOtcJson(`/payments/${encodeURIComponent(id)}/void`, 'POST', { reason });
+export const fetchOtcAuditTrail = (id: string) => cashOtcJson<any[]>(`/trades/${encodeURIComponent(id)}/audit`);
+export const closeOtcDay = (businessDate: string) => cashOtcJson<any>('/daily-close', 'POST', { businessDate });
+export const fetchOtcDailyCloses = () => cashOtcJson<any[]>('/daily-closes');
 
 export async function saveCollectionReceipt(id: string, dataUrl: string) {
   const blob = await (await cashFetch(dataUrl)).blob(), form = new FormData();
