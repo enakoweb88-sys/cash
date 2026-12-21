@@ -1,4 +1,4 @@
-export type ViewType = 'dashboard' | 'new-collection' | 'clients' | 'history' | 'transactions' | 'create-transaction' | 'update-rates' | 'kyc' | 'collectors';
+export type ViewType = 'dashboard' | 'daily-trades' | 'coo-dashboard' | 'new-collection' | 'clients' | 'history' | 'transactions' | 'create-transaction' | 'update-rates' | 'kyc' | 'collectors';
 
 export type TransactionStatus = 'COMPLETE' | 'PENDING' | 'CANCELLED';
 
@@ -92,6 +92,7 @@ export interface FxTransaction {
 
 export interface KycSubmission {
   id: string;
+  origin?: 'cash' | 'os';
   applicantName: string;
   applicantType: string;
   email?: string;
@@ -123,7 +124,7 @@ export interface CollectorUser {
   role?: string;
   avatarLetter: string;
   isLoggedIn: boolean;
-  cashLevel?: 'operator' | 'administrator';
+  cashLevel?: 'operator' | 'administrator' | 'ceo' | 'coo' | 'operations' | 'accountant';
 }
 
 export interface UserAccount {
