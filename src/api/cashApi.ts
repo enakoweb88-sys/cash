@@ -195,8 +195,11 @@ export async function fetchRemoteCollectors(): Promise<any[]> {
 
 export async function createRemoteCollector(collectorData: any): Promise<any> {
   const res = await cashFetch(API_BASE_URL + '/cash-collections/collectors', { method: 'POST', headers: cashHeaders(), body: JSON.stringify(collectorData) });
-  if (!res.ok) throw new Error('Collector registration failed. Check details and cash administrator access.');
-  return safeCollectorProfile(await res.json());
+  if (res.status === 409) throw new Error('This email already has a Cash account. Use a different email.');
+  if (res.status === 403) throw new Error('You do not have permission to assign this role.');
+  if (!res.ok) throw new Error('Account registration failed. Check the registration details and try again.');
+  const result = await res.json();
+  return { ...safeCollectorProfile(result), accessPendingApproval: result.accessPendingApproval !== false };
 }
 
 export async function deleteRemoteCollector(id: string, reason: string): Promise<boolean> {
@@ -385,6 +388,7 @@ export async function authenticatePortalUser(identifier: string, password: strin
       return { success: false, error: 'Cloudflare Access sign-in is required first. Open the site directly, complete Access sign-in, then reload and try Cash login again.' };
     }
     if (res.status === 429) return { success: false, error: 'Too many sign-in attempts. Wait one minute before trying again.' };
+    if (res.status === 401 && /Gateway and application identities/i.test(data?.message || '')) return { success: false, error: 'Sign in to Cloudflare Access with the email linked to this Cash account.' };
     if (res.status === 401) return { success: false, error: 'Cash login failed. Check the password and confirm this email has an active Cash account with a role grant.' };
     if (res.status === 403) return { success: false, error: data?.message || 'Cloudflare Access identity does not match this Cash account.' };
     if (!res.ok) return { success: false, error: data?.message || `Cash authentication failed (HTTP ${res.status}). Try again later.` };
@@ -441,6 +445,18 @@ export async function restoreCashSession(): Promise<CashProfile | null> {
     return await res.json();
   } catch { clearCashSession(); return null; }
 }
+export async function changeCashPassword(currentPassword: string, newPassword: string) {
+  const res = await cashFetch(API_BASE_URL + '/cash-auth/change-password', {
+    method: 'POST', headers: cashHeaders(), redirect: 'error', body: JSON.stringify({ currentPassword, newPassword }),
+  });
+  const data = await res.json().catch(() => null);
+  if (res.status === 429) throw new Error('Too many attempts. Wait one minute and try again.');
+  if (res.status === 401) throw new Error('Your session expired. Sign in again.');
+  if (res.status === 400 && typeof data?.message === 'string') throw new Error(data.message);
+  if (!res.ok || data?.success !== true) throw new Error('Could not confirm the password change. Check your connection.');
+  clearCashSession();
+}
+
 export async function logoutCashSession(): Promise<void> {
   const headers = cashHeaders(), authenticated = hasCashSession();
   clearCashSession();

@@ -43,7 +43,7 @@ import {
   authenticatePortalUser, verifyCashLoginCode, restoreCashSession, logoutCashSession, CashProfile
 } from './api/cashApi';
 import { generateReceiptPdfBase64 } from './utils/exportUtils';
-import { beginCashSession, LAST_ACTIVITY_KEY, watchCashInactivity } from './utils/idleSession';
+import { beginCashSession, IDLE_TIMEOUT_MINUTES, LAST_ACTIVITY_KEY, watchCashInactivity } from './utils/idleSession';
 import { CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
 import {
   canConfigureSystem,
@@ -157,6 +157,7 @@ export default function App() {
   // Modals state
   const [activeReceipt, setActiveReceipt] = useState<Collection | null>(null);
   const [statusUpdateCollection, setStatusUpdateCollection] = useState<Collection | null>(null);
+  const [changedEmail, setChangedEmail] = useState('');
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isSupportModalOpen, setIsSupportModalOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
@@ -298,6 +299,7 @@ export default function App() {
 
   const acceptProfile = (profile: CashProfile) => {
     const roles: Record<CashProfile['cashLevel'], string> = { administrator: 'Cash Administrator', ceo: 'Chief Executive Officer', coo: 'Chief Operating Officer', operations: 'Operations Officer', accountant: 'Accountant', operator: 'Field Cash Collector' };
+    setChangedEmail('');
     setUser({ id: profile.id, name: profile.name, email: profile.email, terminalId: profile.terminalId, branch: profile.branch, cashLevel: profile.cashLevel, role: roles[profile.cashLevel], avatarLetter: profile.name[0]?.toUpperCase() || 'C', isLoggedIn: true });
     if (!cashLandingRedirected.current && ['administrator', 'ceo', 'coo', 'operations', 'accountant'].includes(profile.cashLevel)) {
       setCurrentView(profile.cashLevel === 'coo' ? 'coo-dashboard' : ['administrator', 'ceo'].includes(profile.cashLevel) ? 'dashboard' : 'daily-trades');
@@ -390,7 +392,7 @@ export default function App() {
     if (!user.isLoggedIn) return;
     return watchCashInactivity(() => {
       handleLogout();
-      setToastMessage({ text: 'Signed out after 2 minutes of inactivity. Please sign in again.', type: 'info' });
+      setToastMessage({ text: 'Signed out after ' + IDLE_TIMEOUT_MINUTES + ' minutes of inactivity. Please sign in again.', type: 'info' });
     });
   }, [user.isLoggedIn, handleLogout]);
 
@@ -452,9 +454,10 @@ export default function App() {
   // Password exists only in the registration request, never profile state/storage.
   const handleAddAccount = async (data: CollectorRegistration) => {
     if (!canManageCollectors(user)) throw new Error('Cash administrator permission required');
-    const account: UserAccount = await createRemoteCollector(data);
+    const { accessPendingApproval, ...account } = await createRemoteCollector(data);
     setAccounts(previous => [account, ...previous]);
-    showToast('Collector account created. Access provisioning approval is required before login.', 'info');
+    if (accessPendingApproval) showToast('Account created. Access approval is required before sign-in.', 'info');
+    else showToast(account.role + ' account created. Sign in with the registered email through Cloudflare Access.', 'success');
   };
 
   // Add new client to database
@@ -608,6 +611,7 @@ export default function App() {
   if (!user.isLoggedIn) {
     return (
       <LoginView
+        changedEmail={changedEmail}
         currentUser={user}
         onLogin={handleLogin}
         onOtpLogin={handleOtpLogin}
@@ -799,6 +803,7 @@ export default function App() {
 
       {isSettingsModalOpen && mayConfigureSystem && (
         <SettingsModal
+          onPasswordChanged={() => { setChangedEmail(user.email || ''); handleLogout(); }}
           user={user}
           isOffline={false}
           onToggleOffline={() => {}}
